@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Autosampler</title>
+<style>
+:root{color-scheme:dark;--bg:#121014;--pan:#1e1b22;--ink:#f4efe6;--mut:#a89fb0;--acc:#e8333f;--gold:#f2b84b;--line:#3b3542}
+*{box-sizing:border-box}body{margin:0 auto;max-width:1040px;padding:20px;font:15px/1.5 system-ui,sans-serif;background:radial-gradient(circle at 50% 0,#3a1620,var(--bg) 480px) var(--bg);color:var(--ink);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px;align-content:start}
+h1{grid-column:1/-1;margin:0;padding:18px 24px;border-radius:14px;background:linear-gradient(135deg,#d3212f,#7d0f1b);font-size:34px;letter-spacing:-.02em;box-shadow:0 10px 30px #0008}
+h2{font-size:17px;margin:0 0 10px;color:var(--gold)}
+section{background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0}
+section.w{grid-column:1/-1}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:10px 0}
+label{display:block;color:var(--mut);font-size:13px}
+input,select,button{font:inherit;color:var(--ink);background:#29252f;border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+button{width:auto;cursor:pointer}button.p{background:var(--acc);border-color:var(--acc);font-weight:700}
+button:disabled{opacity:.35;cursor:default}
+#keys{position:relative;display:flex;height:84px;margin-top:12px;padding-top:4px;border-top:4px solid var(--acc)}
+#keys i{flex:1;background:var(--ink);border:1px solid #777;border-radius:0 0 3px 3px}
+#keys i.b{position:absolute;width:1.2%;height:52px;background:#111;z-index:1}
+#keys i.s{background:var(--gold)}#keys i.b.s{background:#c4841a}
+.v{display:flex;gap:8px;margin-bottom:6px;align-items:center}.v input{width:90px}
+meter{width:100%;height:20px}#log{height:130px;overflow:auto;font:13px/1.6 monospace;color:var(--mut)}progress{width:100%;accent-color:var(--gold);margin:10px 0}
+pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13px;margin:10px 0 0}
+#now{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;background:#121014;border:1px solid var(--line);border-radius:12px;padding:12px 20px;margin-top:10px}
+#note{font-size:64px;font-weight:800;color:var(--gold);min-width:150px;line-height:1.1}#left{font-size:40px;font-weight:700;margin-left:auto;font-variant-numeric:tabular-nums}
+#keys i.cur,#keys i.b.cur{background:var(--acc)}
+</style></head><body>
+<h1>Autosampler 4</h1>
+<section><h2>Zařízení</h2>
+<button id="init" class="p">Povolit MIDI a audio</button>
+<div class="g">
+<label>MIDI výstup<select id="out"></select></label>
+<label>MIDI kanál<input id="ch" type="number" min="1" max="16" value="1"></label>
+<label>Audio vstup<select id="in"></select></label>
+<label>Kanály<select id="mode"><option value="s">Stereo (1+2)</option><option value="l">Mono (vstup 1)</option><option value="r">Mono (vstup 2)</option></select></label>
+</div>
+<label>Úroveň vstupu <span id="peak"></span><meter id="meter" min="-60" max="0" low="-18" high="-3" optimum="-10" value="-60"></meter></label>
+<button id="test">Zahrát testovací tón (C4)</button></section>
+
+<section class="w"><h2>Tóny</h2><div class="g">
+<label>Od<select id="lo"></select></label><label>Do<select id="hi"></select></label>
+<label>Krok<select id="step"><option value="1">každý tón</option><option value="2">každý 2.</option><option value="3" selected>po malých terciích (3.)</option><option value="4">po velkých terciích (4.)</option><option value="6">po 6 půltónech</option><option value="12">po oktávách</option></select></label>
+<label>Číslování oktáv<select id="oct"><option value="1">C4 = MIDI 60</option><option value="2">C3 = MIDI 60</option></select></label>
+</div><div id="keys"></div></section>
+
+<section><h2>Velocity vrstvy</h2><div id="vels"></div><button id="addv">Přidat vrstvu</button></section>
+
+<section><h2>Nahrávání a export</h2><div class="g">
+<label>Název nástroje<input id="name" value="Nastroj"></label>
+<label>Držení klávesy (s)<input id="hold" type="number" value="4" min="0.1" step="0.5"></label>
+<label>Dozvuk po puštění (s)<input id="rel" type="number" value="2" min="0" step="0.5"></label>
+<label>Pauza mezi tóny (s)<input id="gap" type="number" value="0.5" min="0" step="0.1"></label>
+<label>Práh ořezu (dB)<input id="th" type="number" value="-55" max="-20"></label>
+<label>Bitová hloubka<select id="bits"><option>16</option><option selected>24</option></select></label>
+<label>Vzorkovací frekvence<select id="sr"><option value="44100">44,1 kHz</option><option value="48000">48 kHz</option></select></label>
+<label>Normalizace<select id="norm"><option value="1">společná (zachová dynamiku)</option><option value="0">žádná</option></select></label>
+</div></section>
+
+<section class="w"><h2>Struktura ZIPu</h2><div class="g">
+<label>Složky<select id="struct"><option value="vel">podle velocity (Kronos)</option><option value="key">podle kláves</option><option value="flat">vše v jedné složce</option></select></label>
+<label>Názvy souborů<select id="fname"><option value="std">Nazev_C4_v098</option><option value="num">060_C4_v098_Nazev</option><option value="short">C4_v098</option></select></label>
+<label>Přednastavení<button id="kron">Nastavit pro Kronos</button></label></div><pre id="tree"></pre></section>
+<section class="w"><p id="sum"></p>
+<button id="go" class="p" disabled>Spustit samplování</button> <button id="stop" disabled>Zastavit</button> <button id="dl" disabled>Stáhnout ZIP</button>
+<div id="now"><div id="note">–</div><div><div id="info">Připraveno</div><div id="phase"></div></div><div><label>Zbývá</label><div id="left">–</div></div></div><progress id="pr" value="0"></progress><div id="log" aria-live="polite"></div></section>
+
+<script>
+const $=id=>document.getElementById(id), NN=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+let midi,ctx,stream,proc,rec=null,files=[],stopFlag=false,busy=false;
+const noteName=n=>NN[n%12]+(Math.floor(n/12)-+$('oct').value);
+const sleep=s=>new Promise(r=>setTimeout(r,s*1000));
+const log=t=>{$('log').insertAdjacentHTML('afterbegin','<div></div>');$('log').firstChild.textContent=t};
+let vels=[50,90,127];
+function drawVels(){$('vels').innerHTML='';vels.forEach((v,i)=>{const d=document.createElement('div');d.className='v';
+d.innerHTML=`<span>Vrstva ${i+1}</span><input type="number" min="1" max="127" value="${v}" aria-label="velocity"><button ${vels.length<2?'disabled':''}>Odebrat</button>`;
+d.querySelector('input').onchange=e=>{vels[i]=Math.min(127,Math.max(1,Math.round(+e.target.value)||1));drawVels()};
+d.querySelector('button').onclick=()=>{vels.splice(i,1);drawVels()};$('vels').append(d)});update()}
+$('addv').onclick=()=>{vels.push(100);drawVels()};
+function notes(){const a=[];for(let n=+$('lo').value;n<=+$('hi').value;n+=+$('step').value)a.push(n);return a}
+function path(n,v,li){const nm=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj',V='v'+String(v).padStart(3,'0'),N=noteName(n),num=String(n).padStart(3,'0');
+const dir={vel:`vel${li+1}_${V}/`,key:`${num}_${N}/`,flat:''}[$('struct').value];
+const f={std:`${nm}_${N}_${V}`,num:`${num}_${N}_${V}_${nm}`,short:`${N}_${V}`}[$('fname').value];
+return `${nm}/${dir}${f}.wav`}
+function tree(){const s=notes(),l=[...new Set(vels)].sort((a,b)=>a-b),out=[];
+for(const n of s.slice(0,2))l.slice(0,2).forEach((v,i)=>out.push(path(n,v,i)));
+$('tree').textContent='Ukázka:\n'+out.sort().join('\n')+'\n…'}
+function update(){tree();const s=notes(),c=s.length*new Set(vels).size;
+let w=0;$('keys').innerHTML=Array.from({length:88},(_,i)=>{const n=i+21,b=NN[n%12][1];if(!b)w++;return `<i class="${b?'b':''} ${s.includes(n)?'s':''}" ${b?`style="left:${w/52*100-.6}%"`:''} title="${noteName(n)}"></i>`}).join('');
+const t=c*(0.3+ +$('hold').value+ +$('rel').value+ +$('gap').value);
+$('sum').textContent=`${s.length} tónů × ${new Set(vels).size} vrstev = ${c} samplů, asi ${Math.ceil(t/60)} min`;}
+function fillNotes(){const l=$('lo').value||36,h=$('hi').value||96;for(const id of ['lo','hi']){$(id).innerHTML='';for(let n=21;n<=108;n++)$(id).add(new Option(`${noteName(n)} (${n})`,n))}$('lo').value=l;$('hi').value=h}
+['lo','hi','step','hold','rel','gap','struct','fname','name'].forEach(i=>$(i).onchange=update);
+$('kron').onclick=()=>{$('struct').value='vel';$('fname').value='num';$('bits').value='16';if(!busy){$('sr').value='48000';$('sr').onchange?.()}update()};
+$('oct').onchange=()=>{fillNotes();update()};
+fillNotes();drawVels();
+
+const WORKLET=`registerProcessor('cap',class extends AudioWorkletProcessor{
+ constructor(){super();this.L=new Float32Array(4096);this.R=new Float32Array(4096);this.n=0}
+ process(inputs){const i=inputs[0];if(i.length){this.L.set(i[0],this.n);this.R.set(i[1]||i[0],this.n);this.n+=i[0].length;
+  if(this.n>=4096){this.port.postMessage([this.L,this.R]);this.n=0}}return true}})`;
+async function openAudio(){
+ stream?.getTracks().forEach(t=>t.stop());await ctx?.close();
+ const id=$('in').value;
+ stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+ ctx=new AudioContext({sampleRate:+$('sr').value,latencyHint:'playback'});await ctx.resume();
+ try{await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'})))}
+ catch(e){await ctx.audioWorklet.addModule('data:text/javascript,'+encodeURIComponent(WORKLET))}
+ proc=new AudioWorkletNode(ctx,'cap',{channelCount:2,channelCountMode:'explicit',outputChannelCount:[2]});
+ proc.port.onmessage=e=>{const [L,R]=e.data,m=$('mode').value;
+  let p=0;for(let i=0;i<L.length;i++)p=Math.max(p,Math.abs(m==='r'?R[i]:L[i]),m==='s'?Math.abs(R[i]):0);
+  const db=20*Math.log10(p||1e-6);$('meter').value=db;$('peak').textContent=db.toFixed(0)+' dB';
+  if(rec)rec.push(m==='s'?[L,R]:[m==='l'?L:R])};
+ ctx.createMediaStreamSource(stream).connect(proc);proc.connect(ctx.destination);
+}
+function devices(){const keep=$('out').value;$('out').innerHTML='';midi.outputs.forEach(o=>$('out').add(new Option(o.name,o.id)));if(keep)$('out').value=keep}
+$('init').onclick=async()=>{try{
+ midi=await navigator.requestMIDIAccess();devices();midi.onstatechange=devices;
+ await openAudio();const cur=stream.getAudioTracks()[0].getSettings().deviceId;
+ $('in').innerHTML='';(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput').forEach(d=>$('in').add(new Option(d.label,d.deviceId)));
+ $('in').value=cur;if($('in').selectedIndex<0){const l=stream.getAudioTracks()[0].label;[...$('in').options].forEach(o=>{if(o.text===l)o.selected=true})}$('go').disabled=false;log('Zařízení připravena.');
+}catch(e){log('Nepodařilo se otevřít zařízení: '+e.message+'. Použij Chrome nebo Edge a povol přístup.')}};
+$('in').onchange=$('sr').onchange=()=>{if(ctx)openAudio().catch(e=>log('Audio: '+e.message))};
+const port=()=>midi?.outputs.get($('out').value);
+const send=(s,a,b)=>port()?.send([s+(+$('ch').value-1),a,b]);
+$('test').onclick=async()=>{if(busy)return;send(0x90,60,100);await sleep(1);send(0x80,60,0)};
+
+function process(chunks){
+ const nc=chunks[0].length,len=chunks.reduce((s,c)=>s+c[0].length,0),sr=ctx.sampleRate;
+ const data=Array.from({length:nc},()=>new Float32Array(len));let o=0;
+ for(const c of chunks){c.forEach((x,i)=>data[i].set(x,o));o+=c[0].length}
+ const amp=i=>Math.max(...data.map(d=>Math.abs(d[i])));
+ const pre=Math.floor(sr*.15);let noise=0;for(let i=0;i<pre;i++)noise=Math.max(noise,amp(i));
+ const th=Math.max(10**(+$('th').value/20),Math.min(noise*1.5,.01));
+ let a=pre;while(a<len&&amp(a)<th)a++;if(a>=len)return null;
+ let b=len-1;while(b>a&&amp(b)<th)b--;
+ a=Math.max(0,a-Math.floor(sr*.002));b=Math.min(len,b+Math.floor(sr*.05));
+ const cut=data.map(d=>d.slice(a,b)),n=b-a,fi=Math.min(n,Math.floor(sr*.001)),fo=Math.min(n,Math.floor(sr*.03));
+ let peak=0;for(const d of cut){for(let i=0;i<fi;i++)d[i]*=i/fi;for(let i=0;i<fo;i++)d[n-1-i]*=i/fo;for(const v of d)peak=Math.max(peak,Math.abs(v))}
+ return {data:cut,peak,sr};
+}
+let endAt=0,timer;
+const fmt=t=>{t=Math.max(0,Math.ceil(t));const h=Math.floor(t/3600),m=Math.floor(t/60)%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(t%60).padStart(2,'0')};
+const tick=()=>{const t=fmt((endAt-Date.now())/1000);$('left').textContent=t;document.title=`${t} · ${$('note').textContent} · Autosampler`};
+function mark(n){$('keys').querySelectorAll('.cur').forEach(e=>e.classList.remove('cur'));if(n!=null)$('keys').children[n-21]?.classList.add('cur')}
+$('go').onclick=async()=>{
+ const list=notes(),layers=[...new Set(vels)].sort((a,b)=>a-b);
+ if(!port()||!list.length){log('Vyber MIDI výstup a platný rozsah tónů.');return}
+ if(files.length&&!confirm('Předchozí nahrávky se smažou. Pokračovat?'))return;
+ busy=true;stopFlag=false;files=[];$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=true;$('stop').disabled=false;$('dl').disabled=true;
+ const total=list.length*layers.length;$('pr').max=total;$('pr').value=0;let k=0,i=0;
+ const per=.5+ +$('hold').value+ +$('rel').value+ +$('gap').value;timer=setInterval(tick,250);await ctx.resume();
+ const name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj';
+ try{for(const [li,v] of layers.entries())for(const n of list){
+  if(stopFlag)break;
+  endAt=Date.now()+(total-i)*per*1000;i++;mark(n);$('note').textContent=noteName(n);
+  $('info').textContent=`velocity ${v} (vrstva ${li+1} z ${layers.length}) · sample ${i} z ${total}`;$('phase').textContent='Příprava';tick();
+  rec=[];await sleep(.3);$('phase').textContent='● Klávesa držena';send(0x90,n,v);await sleep(+$('hold').value);send(0x80,n,0);$('phase').textContent='○ Dozvuk';await sleep(+$('rel').value);await sleep(.2);
+  const chunks=rec;rec=null;if(stopFlag)break;
+  const s=chunks.length&&process(chunks),label=`${noteName(n)} v${v}`;
+  if(!s)log(label+': ticho, sample vynechán');else{
+   files.push({...s,n,v,li});
+   log(label+(s.peak>=.999?': PŘEBUZENO, sniž hlasitost':': hotovo'))}
+  $('pr').value=++k;await sleep(+$('gap').value);
+ }}catch(e){log('Chyba: '+e.message)}
+ clearInterval(timer);mark(null);$('phase').textContent='';$('info').textContent=stopFlag?'Zastaveno':'Hotovo';$('left').textContent='0:00';document.title='Autosampler';
+ rec=null;busy=false;$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=false;$('stop').disabled=true;$('dl').disabled=!files.length;
+ log(`Konec. Nahráno ${files.length} z ${total} samplů.`);
+};
+$('stop').onclick=()=>{stopFlag=true;notes().forEach(n=>send(0x80,n,0));send(0xB0,123,0)};
+window.onbeforeunload=e=>{if(files.length||busy)e.preventDefault()};
+
+function wav({data,sr},gain,bits){
+ const nc=data.length,n=data[0].length,B=bits/8,size=n*nc*B,buf=new Uint8Array(44+size+size%2),d=new DataView(buf.buffer);
+ const str=(o,s)=>[...s].forEach((c,i)=>buf[o+i]=c.charCodeAt(0));
+ str(0,'RIFF');d.setUint32(4,buf.length-8,true);str(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,nc,true);
+ d.setUint32(24,sr,true);d.setUint32(28,sr*nc*B,true);d.setUint16(32,nc*B,true);d.setUint16(34,bits,true);str(36,'data');d.setUint32(40,size,true);
+ let o=44,max=2**(bits-1)-1;
+ for(let i=0;i<n;i++)for(let c=0;c<nc;c++){const x=Math.round(Math.max(-1,Math.min(1,data[c][i]*gain))*max);
+  for(let j=0;j<B;j++)buf[o++]=(x>>(8*j))&255}
+ return buf;
+}
+const T=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^(n>>>1):n>>>1;return n>>>0});
+const crc=b=>{let c=~0;for(const x of b)c=T[(c^x)&255]^(c>>>8);return ~c>>>0};
+const le=(...f)=>new Uint8Array(f.flatMap(([v,s])=>Array.from({length:s},(_,i)=>(v>>>(8*i))&255)));
+$('dl').onclick=()=>{
+ const bits=+$('bits').value,gain=$('norm').value==='1'?0.891/Math.max(...files.map(f=>f.peak)):1;
+ const parts=[],dir=[];let off=0,dsize=0;
+ const lay=[...new Map(files.map(f=>[f.li,f.v])).entries()],ks=[...new Set(files.map(f=>f.n))].sort((a,b)=>a-b);
+ const info='VELOCITY ZONY\n'+lay.map(([li,v],i)=>`vel${li+1}: ${i?lay[i-1][1]+1:1}-${i===lay.length-1?127:v}`).join('\n')+'\n\nROZSAHY KLAVES (sample: od-do, MIDI cisla)\n'+ks.map((k,i)=>`${noteName(k)} (${k}): ${i?Math.floor((ks[i-1]+k)/2)+1:k}-${i<ks.length-1?Math.floor((k+ks[i+1])/2):k}`).join('\n');
+ const items=files.map(f=>[path(f.n,f.v,f.li),()=>wav(f,gain,bits)]);items.push(['mapovani.txt',()=>new TextEncoder().encode(info)]);
+ for(const [pth,get] of items){const nm=new TextEncoder().encode(pth),b=get(),c=crc(b);
+  const common=[[20,2],[0x800,2],[0,2],[0,2],[33,2],[c,4],[b.length,4],[b.length,4],[nm.length,2],[0,2]];
+  const h=le([0x04034b50,4],...common);parts.push(h,nm,b);
+  const e=le([0x02014b50,4],[20,2],...common,[0,2],[0,2],[0,2],[0,4],[off,4]);dir.push(e,nm);
+  off+=h.length+nm.length+b.length;dsize+=e.length+nm.length}
+ const end=le([0x06054b50,4],[0,4],[items.length,2],[items.length,2],[dsize,4],[off,4],[0,2]);
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([...parts,...dir,end],{type:'application/zip'}));
+ a.download=($('name').value||'samply')+'.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+};
+</script></body></html>
