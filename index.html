@@ -24,7 +24,7 @@ pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13
 #note{font-size:64px;font-weight:800;color:var(--gold);min-width:150px;line-height:1.1}#left{font-size:40px;font-weight:700;margin-left:auto;font-variant-numeric:tabular-nums}
 #keys i.cur,#keys i.b.cur{background:var(--acc)}
 </style></head><body>
-<h1>Autosampler 4</h1>
+<h1>Autosampler 6</h1>
 <section><h2>Zařízení</h2>
 <button id="init" class="p">Povolit MIDI a audio</button>
 <div class="g">
@@ -49,7 +49,7 @@ pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13
 <label>Držení klávesy (s)<input id="hold" type="number" value="4" min="0.1" step="0.5"></label>
 <label>Dozvuk po puštění (s)<input id="rel" type="number" value="2" min="0" step="0.5"></label>
 <label>Pauza mezi tóny (s)<input id="gap" type="number" value="0.5" min="0" step="0.1"></label>
-<label>Práh ořezu (dB)<input id="th" type="number" value="-55" max="-20"></label>
+<label>Práh ořezu (dB)<input id="th" type="number" value="-80" max="-20"></label>
 <label>Bitová hloubka<select id="bits"><option>16</option><option selected>24</option></select></label>
 <label>Vzorkovací frekvence<select id="sr"><option value="44100">44,1 kHz</option><option value="48000">48 kHz</option></select></label>
 <label>Normalizace<select id="norm"><option value="1">společná (zachová dynamiku)</option><option value="0">žádná</option></select></label>
@@ -60,8 +60,8 @@ pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13
 <label>Názvy souborů<select id="fname"><option value="std">Nazev_C4_v098</option><option value="num">060_C4_v098_Nazev</option><option value="short">C4_v098</option></select></label>
 <label>Přednastavení<button id="kron">Nastavit pro Kronos</button></label></div><pre id="tree"></pre></section>
 <section class="w"><p id="sum"></p>
-<button id="go" class="p" disabled>Spustit samplování</button> <button id="stop" disabled>Zastavit</button> <button id="dl" disabled>Stáhnout ZIP</button>
-<div id="now"><div id="note">–</div><div><div id="info">Připraveno</div><div id="phase"></div></div><div><label>Zbývá</label><div id="left">–</div></div></div><progress id="pr" value="0"></progress><div id="log" aria-live="polite"></div></section>
+<button id="go" class="p" disabled>Spustit samplování</button> <button id="stop" disabled>Zastavit</button> <button id="dl" disabled>Stáhnout ZIP</button> <button id="dls" disabled>Stáhnout SF2 (Kronos)</button>
+<div id="now"><div id="note">–</div><div><div id="info">Připraveno</div><div id="phase"></div></div><div><label>Zbývá</label><div id="left">–</div></div></div><label>Načíst už nahrané samply (ZIP nebo WAVy)<input id="imp" type="file" multiple accept=".zip,.wav"></label><progress id="pr" value="0"></progress><div id="log" aria-live="polite"></div></section>
 
 <script>
 const $=id=>document.getElementById(id), NN=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
@@ -145,7 +145,7 @@ $('go').onclick=async()=>{
  const list=notes(),layers=[...new Set(vels)].sort((a,b)=>a-b);
  if(!port()||!list.length){log('Vyber MIDI výstup a platný rozsah tónů.');return}
  if(files.length&&!confirm('Předchozí nahrávky se smažou. Pokračovat?'))return;
- busy=true;stopFlag=false;files=[];$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=true;$('stop').disabled=false;$('dl').disabled=true;
+ busy=true;stopFlag=false;files=[];$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=true;$('stop').disabled=false;$('dl').disabled=$('dls').disabled=true;
  const total=list.length*layers.length;$('pr').max=total;$('pr').value=0;let k=0,i=0;
  const per=.5+ +$('hold').value+ +$('rel').value+ +$('gap').value;timer=setInterval(tick,250);await ctx.resume();
  const name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj';
@@ -162,7 +162,7 @@ $('go').onclick=async()=>{
   $('pr').value=++k;await sleep(+$('gap').value);
  }}catch(e){log('Chyba: '+e.message)}
  clearInterval(timer);mark(null);$('phase').textContent='';$('info').textContent=stopFlag?'Zastaveno':'Hotovo';$('left').textContent='0:00';document.title='Autosampler';
- rec=null;busy=false;$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=false;$('stop').disabled=true;$('dl').disabled=!files.length;
+ rec=null;busy=false;$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=false;$('stop').disabled=true;$('dl').disabled=$('dls').disabled=!files.length;
  log(`Konec. Nahráno ${files.length} z ${total} samplů.`);
 };
 $('stop').onclick=()=>{stopFlag=true;notes().forEach(n=>send(0x80,n,0));send(0xB0,123,0)};
@@ -181,6 +181,73 @@ function wav({data,sr},gain,bits){
 const T=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^(n>>>1):n>>>1;return n>>>0});
 const crc=b=>{let c=~0;for(const x of b)c=T[(c^x)&255]^(c>>>8);return ~c>>>0};
 const le=(...f)=>new Uint8Array(f.flatMap(([v,s])=>Array.from({length:s},(_,i)=>(v>>>(8*i))&255)));
+function sf2(files,gain,name){
+ const enc=(t,n)=>{const a=new Uint8Array(n);[...t.slice(0,n-1)].forEach((c,i)=>a[i]=c.charCodeAt(0)&127);return a};
+ const cat=a=>{const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let p=0;for(const x of a){o.set(x,p);p+=x.length}return o};
+ const ck=(id,d)=>cat([enc(id,5).slice(0,4),le([d.length,4]),d,new Uint8Array(d.length%2)]);
+ const list=(t,a)=>ck('LIST',cat([enc(t,5).slice(0,4),...a]));
+ const keys=[...new Set(files.map(f=>f.n))].sort((a,b)=>a-b),lay=[...new Map(files.map(f=>[f.li,f.v])).entries()].sort((a,b)=>a[0]-b[0]);
+ const frames=files.reduce((s,f)=>s+f.data.length*(f.data[0].length+46),0),smpl=new Uint8Array(frames*2),dv=new DataView(smpl.buffer);
+ const shdr=[],ibag=[],igen=[];let pos=0,id=0,g=0;
+ const gen=(op,val)=>{igen.push(le([op,2],[val&65535,2]));g++};
+ for(const f of files){const nc=f.data.length,len=f.data[0].length;
+  const k=keys.indexOf(f.n),l=lay.findIndex(x=>x[0]===f.li);
+  const klo=k?Math.floor((keys[k-1]+f.n)/2)+1:f.n,khi=k<keys.length-1?Math.floor((f.n+keys[k+1])/2):f.n;
+  const vlo=l?lay[l-1][1]+1:1,vhi=l===lay.length-1?127:f.v;
+  f.data.forEach((d,c)=>{
+   for(let i=0;i<len;i++)dv.setInt16((pos+i)*2,Math.round(Math.max(-1,Math.min(1,d[i]*gain))*32767),true);
+   shdr.push(enc(`${f.n}_v${f.v}${nc>1?'LR'[c]:''}`,20),le([pos,4],[pos+len,4],[pos+8,4],[pos+len-8,4],[f.sr,4],[f.n,1],[0,1],[nc>1?id+1-2*c:0,2],[nc>1?(c?2:4):1,2]));
+   ibag.push(le([g,2],[0,2]));gen(43,klo|khi<<8);gen(44,vlo|vhi<<8);if(nc>1)gen(17,c?500:-500);gen(38,-1200);gen(53,id);
+   pos+=len+46;id++})}
+ ibag.push(le([g,2],[0,2]));igen.push(new Uint8Array(4));
+ shdr.push(enc('EOS',20),new Uint8Array(26));
+ const ph=(nm,bag)=>cat([enc(nm,20),le([0,2],[0,2],[bag,2],[0,4],[0,4],[0,4])]);
+ const body=cat([enc('sfbk',5).slice(0,4),
+  list('INFO',[ck('ifil',le([2,2],[1,2])),ck('isng',enc('EMU8000',8)),ck('INAM',enc(name,name.length+2-name.length%2))]),
+  list('sdta',[ck('smpl',smpl)]),
+  list('pdta',[ck('phdr',cat([ph(name,0),ph('EOP',1)])),ck('pbag',le([0,4],[1,4])),ck('pmod',new Uint8Array(10)),
+   ck('pgen',le([41,2],[0,2],[0,4])),ck('inst',cat([enc(name,20),le([0,2]),enc('EOI',20),le([id,2])])),
+   ck('ibag',cat(ibag)),ck('imod',new Uint8Array(10)),ck('igen',cat(igen)),ck('shdr',cat(shdr))])]);
+ return ck('RIFF',body);
+}
+function readWav(buf){
+ const d=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);let o=12,nc,sr,bits;
+ while(o+8<=buf.length){const id=String.fromCharCode(...buf.subarray(o,o+4)),n=d.getUint32(o+4,true);
+  if(id==='fmt '){nc=d.getUint16(o+10,true);sr=d.getUint32(o+12,true);bits=d.getUint16(o+22,true)}
+  if(id==='data'){const B=bits/8;if(B!==2&&B!==3)throw Error('jen 16 nebo 24 bitů');
+   const len=Math.floor(n/nc/B),data=Array.from({length:nc},()=>new Float32Array(len));let p=o+8,peak=0;
+   for(let i=0;i<len;i++)for(let c=0;c<nc;c++){const x=(B===2?d.getInt16(p,true)/32767:(((buf[p]|buf[p+1]<<8|buf[p+2]<<16)<<8)>>8)/8388607);p+=B;data[c][i]=x;peak=Math.max(peak,Math.abs(x))}
+   return {data,sr,peak}}
+  o+=8+n+n%2}
+ throw Error('neplatný WAV');
+}
+async function unzip(buf){
+ const d=new DataView(buf.buffer);let e=buf.length-22;while(e>=0&&d.getUint32(e,true)!==0x06054b50)e--;
+ if(e<0)throw Error('neplatný ZIP');let o=d.getUint32(e+16,true);const out=[];
+ for(let i=0,c=d.getUint16(e+10,true);i<c;i++){
+  const m=d.getUint16(o+10,true),size=d.getUint32(o+20,true),nl=d.getUint16(o+28,true),l=d.getUint32(o+42,true);
+  const nm=new TextDecoder().decode(buf.subarray(o+46,o+46+nl)),s=l+30+d.getUint16(l+26,true)+d.getUint16(l+28,true);
+  if(/\.wav$/i.test(nm)){let b=buf.slice(s,s+size);
+   if(m)b=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+   out.push([nm,b])}
+  o+=46+nl+d.getUint16(o+30,true)+d.getUint16(o+32,true)}
+ return out;
+}
+$('imp').onchange=async e=>{if(busy)return;try{
+ const src=[];for(const f of e.target.files){const b=new Uint8Array(await f.arrayBuffer());
+  if(/\.zip$/i.test(f.name))src.push(...await unzip(b));else src.push([f.name,b])}
+ const got=[];for(const [p,b] of src){const file=p.split('/').pop(),m=file.match(/([A-G]#?)(-?\d)_v(\d+)/);
+  if(!m){log('Přeskočeno (neznámý název): '+file);continue}
+  got.push({...readWav(b),n:(+m[2]+ +$('oct').value)*12+NN.indexOf(m[1]),v:+m[3]})}
+ if(!got.length)throw Error('nenašel jsem žádné samply');
+ const l=[...new Set(got.map(f=>f.v))].sort((a,b)=>a-b);got.forEach(f=>f.li=l.indexOf(f.v));files=got;
+ $('name').value=src[0][0].split('/').pop().replace(/(^\d{3}_[A-G]#?-?\d_v\d+_)|(_[A-G]#?-?\d_v\d+)|\.wav$/gi,'')||$('name').value;
+ $('dl').disabled=$('dls').disabled=false;log(`Načteno ${got.length} samplů, ${l.length} velocity vrstev (${l.join(', ')}).`);
+}catch(x){log('Načtení selhalo: '+x.message)}e.target.value=''};
+$('dls').onclick=()=>{
+ const name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj',gain=$('norm').value==='1'?0.891/Math.max(...files.map(f=>f.peak)):1;
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([sf2(files,gain,name.slice(0,19))]));a.download=name+'.sf2';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+};
 $('dl').onclick=()=>{
  const bits=+$('bits').value,gain=$('norm').value==='1'?0.891/Math.max(...files.map(f=>f.peak)):1;
  const parts=[],dir=[];let off=0,dsize=0;
