@@ -24,7 +24,7 @@ pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13
 #note{font-size:64px;font-weight:800;color:var(--gold);min-width:150px;line-height:1.1}#left{font-size:40px;font-weight:700;margin-left:auto;font-variant-numeric:tabular-nums}
 #keys i.cur,#keys i.b.cur{background:var(--acc)}
 </style></head><body>
-<h1>Autosampler 6</h1>
+<h1>Autosampler 11</h1>
 <section><h2>Zařízení</h2>
 <button id="init" class="p">Povolit MIDI a audio</button>
 <div class="g">
@@ -56,6 +56,7 @@ pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13
 </div></section>
 
 <section class="w"><h2>Struktura ZIPu</h2><div class="g">
+<label>Kanály v exportu<select id="exch"><option value="">jak nahráno</option><option value="0">mono z levého</option><option value="1">mono z pravého</option></select></label>
 <label>Složky<select id="struct"><option value="vel">podle velocity (Kronos)</option><option value="key">podle kláves</option><option value="flat">vše v jedné složce</option></select></label>
 <label>Názvy souborů<select id="fname"><option value="std">Nazev_C4_v098</option><option value="num">060_C4_v098_Nazev</option><option value="short">C4_v098</option></select></label>
 <label>Přednastavení<button id="kron">Nastavit pro Kronos</button></label></div><pre id="tree"></pre></section>
@@ -107,7 +108,8 @@ async function openAudio(){
  proc=new AudioWorkletNode(ctx,'cap',{channelCount:2,channelCountMode:'explicit',outputChannelCount:[2]});
  proc.port.onmessage=e=>{const [L,R]=e.data,m=$('mode').value;
   let p=0;for(let i=0;i<L.length;i++)p=Math.max(p,Math.abs(m==='r'?R[i]:L[i]),m==='s'?Math.abs(R[i]):0);
-  const db=20*Math.log10(p||1e-6);$('meter').value=db;$('peak').textContent=db.toFixed(0)+' dB';
+  const db=20*Math.log10(p||1e-6);$('meter').value=db;const pk=a=>(20*Math.log10(a.reduce((q,x)=>Math.max(q,Math.abs(x)),1e-6))).toFixed(0);
+  $('peak').textContent=`L ${pk(L)} dB · P ${pk(R)} dB`;
   if(rec)rec.push(m==='s'?[L,R]:[m==='l'?L:R])};
  ctx.createMediaStreamSource(stream).connect(proc);proc.connect(ctx.destination);
 }
@@ -156,6 +158,8 @@ $('go').onclick=async()=>{
   rec=[];await sleep(.3);$('phase').textContent='● Klávesa držena';send(0x90,n,v);await sleep(+$('hold').value);send(0x80,n,0);$('phase').textContent='○ Dozvuk';await sleep(+$('rel').value);await sleep(.2);
   const chunks=rec;rec=null;if(stopFlag)break;
   const s=chunks.length&&process(chunks),label=`${noteName(n)} v${v}`;
+  const q=s&&s.data.length===2?s.data.map(d=>d.reduce((m,x)=>Math.max(m,Math.abs(x)),0)):null;
+  if(q&&Math.min(...q)<Math.max(...q)*.01){const m=`STOP: ${q[0]<q[1]?'levý':'pravý'} kanál je tichý (${label}). Zkontroluj kabely, routing a panorama, nebo zvol Mono.`;log(m);alert(m);stopFlag=true;break}
   if(!s)log(label+': ticho, sample vynechán');else{
    files.push({...s,n,v,li});
    log(label+(s.peak>=.999?': PŘEBUZENO, sniž hlasitost':': hotovo'))}
@@ -184,30 +188,32 @@ const le=(...f)=>new Uint8Array(f.flatMap(([v,s])=>Array.from({length:s},(_,i)=>
 function sf2(files,gain,name){
  const enc=(t,n)=>{const a=new Uint8Array(n);[...t.slice(0,n-1)].forEach((c,i)=>a[i]=c.charCodeAt(0)&127);return a};
  const cat=a=>{const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let p=0;for(const x of a){o.set(x,p);p+=x.length}return o};
- const ck=(id,d)=>cat([enc(id,5).slice(0,4),le([d.length,4]),d,new Uint8Array(d.length%2)]);
- const list=(t,a)=>ck('LIST',cat([enc(t,5).slice(0,4),...a]));
+ const ck=(id,d)=>{const p=[d].flat(Infinity),n=p.reduce((s,x)=>s+x.length,0);return [enc(id,5).slice(0,4),le([n,4]),...p,new Uint8Array(n%2)]};
+ const list=(t,a)=>ck('LIST',[enc(t,5).slice(0,4),...a]);
  const keys=[...new Set(files.map(f=>f.n))].sort((a,b)=>a-b),lay=[...new Map(files.map(f=>[f.li,f.v])).entries()].sort((a,b)=>a[0]-b[0]);
- const frames=files.reduce((s,f)=>s+f.data.length*(f.data[0].length+46),0),smpl=new Uint8Array(frames*2),dv=new DataView(smpl.buffer);
+ const smpl=[];
  const shdr=[],ibag=[],igen=[];let pos=0,id=0,g=0;
  const gen=(op,val)=>{igen.push(le([op,2],[val&65535,2]));g++};
+ ibag.push(le([0,2],[0,2]));
  for(const f of files){const nc=f.data.length,len=f.data[0].length;
   const k=keys.indexOf(f.n),l=lay.findIndex(x=>x[0]===f.li);
   const klo=k?Math.floor((keys[k-1]+f.n)/2)+1:f.n,khi=k<keys.length-1?Math.floor((f.n+keys[k+1])/2):f.n;
-  const vlo=l?lay[l-1][1]+1:1,vhi=l===lay.length-1?127:f.v;
+  const vlo=l?Math.floor((lay[l-1][1]+f.v)/2)+1:1,vhi=l===lay.length-1?127:Math.floor((f.v+lay[l+1][1])/2);
   f.data.forEach((d,c)=>{
-   for(let i=0;i<len;i++)dv.setInt16((pos+i)*2,Math.round(Math.max(-1,Math.min(1,d[i]*gain))*32767),true);
+   const u=new Uint8Array((len+46)*2),dv=new DataView(u.buffer);smpl.push(u);
+   for(let i=0;i<len;i++)dv.setInt16(i*2,Math.round(Math.max(-1,Math.min(1,d[i]*gain))*32767),true);
    shdr.push(enc(`${f.n}_v${f.v}${nc>1?'LR'[c]:''}`,20),le([pos,4],[pos+len,4],[pos+8,4],[pos+len-8,4],[f.sr,4],[f.n,1],[0,1],[nc>1?id+1-2*c:0,2],[nc>1?(c?2:4):1,2]));
-   ibag.push(le([g,2],[0,2]));gen(43,klo|khi<<8);gen(44,vlo|vhi<<8);if(nc>1)gen(17,c?500:-500);gen(38,-1200);gen(53,id);
+   ibag.push(le([g,2],[3,2]));gen(43,klo|khi<<8);gen(44,vlo|vhi<<8);if(nc>1)gen(17,c?500:-500);gen(38,Math.round(1200*Math.log2(f.n>=89?6:f.n>=72?.5:f.n>=48?.8:1.2)));gen(53,id);
    pos+=len+46;id++})}
- ibag.push(le([g,2],[0,2]));igen.push(new Uint8Array(4));
+ ibag.push(le([g,2],[3,2]));igen.push(new Uint8Array(4));
  shdr.push(enc('EOS',20),new Uint8Array(26));
  const ph=(nm,bag)=>cat([enc(nm,20),le([0,2],[0,2],[bag,2],[0,4],[0,4],[0,4])]);
- const body=cat([enc('sfbk',5).slice(0,4),
+ const body=[enc('sfbk',5).slice(0,4),
   list('INFO',[ck('ifil',le([2,2],[1,2])),ck('isng',enc('EMU8000',8)),ck('INAM',enc(name,name.length+2-name.length%2))]),
   list('sdta',[ck('smpl',smpl)]),
   list('pdta',[ck('phdr',cat([ph(name,0),ph('EOP',1)])),ck('pbag',le([0,4],[1,4])),ck('pmod',new Uint8Array(10)),
-   ck('pgen',le([41,2],[0,2],[0,4])),ck('inst',cat([enc(name,20),le([0,2]),enc('EOI',20),le([id,2])])),
-   ck('ibag',cat(ibag)),ck('imod',new Uint8Array(10)),ck('igen',cat(igen)),ck('shdr',cat(shdr))])]);
+   ck('pgen',le([41,2],[0,2],[0,4])),ck('inst',cat([enc(name,20),le([0,2]),enc('EOI',20),le([id+1,2])])),
+   ck('ibag',cat(ibag)),ck('imod',cat([[0x0502,48,0],[0x0102,8,0x0D02],[0x0102,8,0]].map(([src,dst,amt])=>le([src,2],[dst,2],[0,2],[amt,2],[0,2])).concat([new Uint8Array(10)]))),ck('igen',cat(igen)),ck('shdr',cat(shdr))])];
  return ck('RIFF',body);
 }
 function readWav(buf){
@@ -221,39 +227,42 @@ function readWav(buf){
   o+=8+n+n%2}
  throw Error('neplatný WAV');
 }
-async function unzip(buf){
- const d=new DataView(buf.buffer);let e=buf.length-22;while(e>=0&&d.getUint32(e,true)!==0x06054b50)e--;
- if(e<0)throw Error('neplatný ZIP');let o=d.getUint32(e+16,true);const out=[];
- for(let i=0,c=d.getUint16(e+10,true);i<c;i++){
+async function unzip(file){
+ const get=async(a,n)=>new Uint8Array(await file.slice(a,a+n).arrayBuffer()),view=u=>new DataView(u.buffer);
+ const tail=await get(Math.max(0,file.size-65558),65558),t=view(tail);let e=tail.length-22;while(e>=0&&t.getUint32(e,true)!==0x06054b50)e--;
+ if(e<0)throw Error('neplatný ZIP');const off=t.getUint32(e+16,true),cd=await get(off,t.getUint32(e+12,true)),d=view(cd),out=[];
+ for(let i=0,o=0,c=t.getUint16(e+10,true);i<c;i++){
   const m=d.getUint16(o+10,true),size=d.getUint32(o+20,true),nl=d.getUint16(o+28,true),l=d.getUint32(o+42,true);
-  const nm=new TextDecoder().decode(buf.subarray(o+46,o+46+nl)),s=l+30+d.getUint16(l+26,true)+d.getUint16(l+28,true);
-  if(/\.wav$/i.test(nm)){let b=buf.slice(s,s+size);
-   if(m)b=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-   out.push([nm,b])}
+  const nm=new TextDecoder().decode(cd.subarray(o+46,o+46+nl));
+  if(/\.wav$/i.test(nm))out.push([nm,async()=>{const h=view(await get(l,30)),b=await get(l+30+h.getUint16(26,true)+h.getUint16(28,true),size);
+   return m?new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()):b}]);
   o+=46+nl+d.getUint16(o+30,true)+d.getUint16(o+32,true)}
  return out;
 }
 $('imp').onchange=async e=>{if(busy)return;try{
- const src=[];for(const f of e.target.files){const b=new Uint8Array(await f.arrayBuffer());
-  if(/\.zip$/i.test(f.name))src.push(...await unzip(b));else src.push([f.name,b])}
- const got=[];for(const [p,b] of src){const file=p.split('/').pop(),m=file.match(/([A-G]#?)(-?\d)_v(\d+)/);
+ const src=[];files=[];for(const f of e.target.files){
+  if(/\.zip$/i.test(f.name))src.push(...await unzip(f));else src.push([f.name,async()=>new Uint8Array(await f.arrayBuffer())])}
+ const got=[];for(const [p,read] of src){const file=p.split('/').pop(),m=file.match(/([A-G]#?)(-?\d)_v(\d+)/);
   if(!m){log('Přeskočeno (neznámý název): '+file);continue}
-  got.push({...readWav(b),n:(+m[2]+ +$('oct').value)*12+NN.indexOf(m[1]),v:+m[3]})}
+  got.push({...readWav(await read()),n:(+m[2]+ +$('oct').value)*12+NN.indexOf(m[1]),v:+m[3]})}
  if(!got.length)throw Error('nenašel jsem žádné samply');
  const l=[...new Set(got.map(f=>f.v))].sort((a,b)=>a-b);got.forEach(f=>f.li=l.indexOf(f.v));files=got;
  $('name').value=src[0][0].split('/').pop().replace(/(^\d{3}_[A-G]#?-?\d_v\d+_)|(_[A-G]#?-?\d_v\d+)|\.wav$/gi,'')||$('name').value;
  $('dl').disabled=$('dls').disabled=false;log(`Načteno ${got.length} samplů, ${l.length} velocity vrstev (${l.join(', ')}).`);
 }catch(x){log('Načtení selhalo: '+x.message)}e.target.value=''};
+const out=()=>{const c=$('exch').value;return files.map(f=>{const data=c!==''&&f.data.length>1?[f.data[+c]]:f.data;return {...f,data,peak:data.reduce((m,d)=>d.reduce((q,x)=>Math.max(q,Math.abs(x)),m),1e-6)}})};
 $('dls').onclick=()=>{
- const name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj',gain=$('norm').value==='1'?0.891/Math.max(...files.map(f=>f.peak)):1;
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([sf2(files,gain,name.slice(0,19))]));a.download=name+'.sf2';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+ const list=out();
+ const name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj',gain=$('norm').value==='1'?0.891/Math.max(...list.map(f=>f.peak)):1;
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(sf2(list,gain,name.slice(0,19))));a.download=name+'.sf2';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 };
 $('dl').onclick=()=>{
- const bits=+$('bits').value,gain=$('norm').value==='1'?0.891/Math.max(...files.map(f=>f.peak)):1;
+ const list=out();
+ const bits=+$('bits').value,gain=$('norm').value==='1'?0.891/Math.max(...list.map(f=>f.peak)):1;
  const parts=[],dir=[];let off=0,dsize=0;
  const lay=[...new Map(files.map(f=>[f.li,f.v])).entries()],ks=[...new Set(files.map(f=>f.n))].sort((a,b)=>a-b);
- const info='VELOCITY ZONY\n'+lay.map(([li,v],i)=>`vel${li+1}: ${i?lay[i-1][1]+1:1}-${i===lay.length-1?127:v}`).join('\n')+'\n\nROZSAHY KLAVES (sample: od-do, MIDI cisla)\n'+ks.map((k,i)=>`${noteName(k)} (${k}): ${i?Math.floor((ks[i-1]+k)/2)+1:k}-${i<ks.length-1?Math.floor((k+ks[i+1])/2):k}`).join('\n');
- const items=files.map(f=>[path(f.n,f.v,f.li),()=>wav(f,gain,bits)]);items.push(['mapovani.txt',()=>new TextEncoder().encode(info)]);
+ const info='VELOCITY ZONY\n'+lay.map(([li,v],i)=>`vel${li+1}: ${i?Math.floor((lay[i-1][1]+v)/2)+1:1}-${i===lay.length-1?127:Math.floor((v+lay[i+1][1])/2)}`).join('\n')+'\n\nROZSAHY KLAVES (sample: od-do, MIDI cisla)\n'+ks.map((k,i)=>`${noteName(k)} (${k}): ${i?Math.floor((ks[i-1]+k)/2)+1:k}-${i<ks.length-1?Math.floor((k+ks[i+1])/2):k}`).join('\n');
+ const items=list.map(f=>[path(f.n,f.v,f.li),()=>wav(f,gain,bits)]);items.push(['mapovani.txt',()=>new TextEncoder().encode(info)]);
  for(const [pth,get] of items){const nm=new TextEncoder().encode(pth),b=get(),c=crc(b);
   const common=[[20,2],[0x800,2],[0,2],[0,2],[33,2],[c,4],[b.length,4],[b.length,4],[nm.length,2],[0,2]];
   const h=le([0x04034b50,4],...common);parts.push(h,nm,b);
