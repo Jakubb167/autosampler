@@ -24,7 +24,7 @@ pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13
 #note{font-size:64px;font-weight:800;color:var(--gold);min-width:150px;line-height:1.1}#left{font-size:40px;font-weight:700;margin-left:auto;font-variant-numeric:tabular-nums}
 #keys i.cur,#keys i.b.cur{background:var(--acc)}
 </style></head><body>
-<h1>Autosampler 11</h1>
+<h1>Autosampler 12</h1>
 <section><h2>Zařízení</h2>
 <button id="init" class="p">Povolit MIDI a audio</button>
 <div class="g">
@@ -61,7 +61,7 @@ pre{background:#121014;border-radius:8px;padding:12px;overflow:auto;font-size:13
 <label>Názvy souborů<select id="fname"><option value="std">Nazev_C4_v098</option><option value="num">060_C4_v098_Nazev</option><option value="short">C4_v098</option></select></label>
 <label>Přednastavení<button id="kron">Nastavit pro Kronos</button></label></div><pre id="tree"></pre></section>
 <section class="w"><p id="sum"></p>
-<button id="go" class="p" disabled>Spustit samplování</button> <button id="stop" disabled>Zastavit</button> <button id="dl" disabled>Stáhnout ZIP</button> <button id="dls" disabled>Stáhnout SF2 (Kronos)</button>
+<button id="chk" disabled>1. Kontrola před spuštěním</button><div id="rep"></div><label><input id="bak" type="checkbox" checked style="width:auto"> Po každé vrstvě stáhnout zálohu</label><button id="go" class="p" disabled>Spustit samplování</button> <button id="stop" disabled>Zastavit</button> <button id="dl" disabled>Stáhnout ZIP</button> <button id="dls" disabled>Stáhnout SF2 (Kronos)</button> <button id="relb" disabled>Nahrát dozvuky (release)</button> <button id="dlr" disabled>SF2 dozvuků</button>
 <div id="now"><div id="note">–</div><div><div id="info">Připraveno</div><div id="phase"></div></div><div><label>Zbývá</label><div id="left">–</div></div></div><label>Načíst už nahrané samply (ZIP nebo WAVy)<input id="imp" type="file" multiple accept=".zip,.wav"></label><progress id="pr" value="0"></progress><div id="log" aria-live="polite"></div></section>
 
 <script>
@@ -118,7 +118,7 @@ $('init').onclick=async()=>{try{
  midi=await navigator.requestMIDIAccess();devices();midi.onstatechange=devices;
  await openAudio();const cur=stream.getAudioTracks()[0].getSettings().deviceId;
  $('in').innerHTML='';(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput').forEach(d=>$('in').add(new Option(d.label,d.deviceId)));
- $('in').value=cur;if($('in').selectedIndex<0){const l=stream.getAudioTracks()[0].label;[...$('in').options].forEach(o=>{if(o.text===l)o.selected=true})}$('go').disabled=false;log('Zařízení připravena.');
+ $('in').value=cur;if($('in').selectedIndex<0){const l=stream.getAudioTracks()[0].label;[...$('in').options].forEach(o=>{if(o.text===l)o.selected=true})}$('go').disabled=$('chk').disabled=$('relb').disabled=false;log('Zařízení připravena.');
 }catch(e){log('Nepodařilo se otevřít zařízení: '+e.message+'. Použij Chrome nebo Edge a povol přístup.')}};
 $('in').onchange=$('sr').onchange=()=>{if(ctx)openAudio().catch(e=>log('Audio: '+e.message))};
 const port=()=>midi?.outputs.get($('out').value);
@@ -147,7 +147,7 @@ $('go').onclick=async()=>{
  const list=notes(),layers=[...new Set(vels)].sort((a,b)=>a-b);
  if(!port()||!list.length){log('Vyber MIDI výstup a platný rozsah tónů.');return}
  if(files.length&&!confirm('Předchozí nahrávky se smažou. Pokračovat?'))return;
- busy=true;stopFlag=false;files=[];$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=true;$('stop').disabled=false;$('dl').disabled=$('dls').disabled=true;
+ busy=true;stopFlag=false;files=[];$('chk').disabled=$('relb').disabled=$('imp').disabled=true;$('dlr').disabled=true;let wl;try{wl=await navigator.wakeLock?.request('screen')}catch(e){}$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=true;$('stop').disabled=false;$('dl').disabled=$('dls').disabled=true;
  const total=list.length*layers.length;$('pr').max=total;$('pr').value=0;let k=0,i=0;
  const per=.5+ +$('hold').value+ +$('rel').value+ +$('gap').value;timer=setInterval(tick,250);await ctx.resume();
  const name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj';
@@ -157,15 +157,19 @@ $('go').onclick=async()=>{
   $('info').textContent=`velocity ${v} (vrstva ${li+1} z ${layers.length}) · sample ${i} z ${total}`;$('phase').textContent='Příprava';tick();
   rec=[];await sleep(.3);$('phase').textContent='● Klávesa držena';send(0x90,n,v);await sleep(+$('hold').value);send(0x80,n,0);$('phase').textContent='○ Dozvuk';await sleep(+$('rel').value);await sleep(.2);
   const chunks=rec;rec=null;if(stopFlag)break;
+  if(!chunks.length){alert('STOP: ze zvukového vstupu nic nepřichází.');stopFlag=true;break}
   const s=chunks.length&&process(chunks),label=`${noteName(n)} v${v}`;
   const q=s&&s.data.length===2?s.data.map(d=>d.reduce((m,x)=>Math.max(m,Math.abs(x)),0)):null;
   if(q&&Math.min(...q)<Math.max(...q)*.01){const m=`STOP: ${q[0]<q[1]?'levý':'pravý'} kanál je tichý (${label}). Zkontroluj kabely, routing a panorama, nebo zvol Mono.`;log(m);alert(m);stopFlag=true;break}
   if(!s)log(label+': ticho, sample vynechán');else{
    files.push({...s,n,v,li});
+   if(s.peak>=.999){alert('STOP: přebuzeno ('+label+'). Sniž úroveň a spusť znovu.');stopFlag=true;break}
    log(label+(s.peak>=.999?': PŘEBUZENO, sniž hlasitost':': hotovo'))}
+  if(n===list.at(-1)&&$('bak').checked)saveZip(files.filter(f=>f.li===li),1,`${name}_zaloha_vel${li+1}`);
   $('pr').value=++k;await sleep(+$('gap').value);
  }}catch(e){log('Chyba: '+e.message)}
  clearInterval(timer);mark(null);$('phase').textContent='';$('info').textContent=stopFlag?'Zastaveno':'Hotovo';$('left').textContent='0:00';document.title='Autosampler';
+ wl?.release();$('chk').disabled=$('relb').disabled=$('imp').disabled=false;
  rec=null;busy=false;$('go').disabled=$('test').disabled=$('in').disabled=$('sr').disabled=false;$('stop').disabled=true;$('dl').disabled=$('dls').disabled=!files.length;
  log(`Konec. Nahráno ${files.length} z ${total} samplů.`);
 };
@@ -244,25 +248,24 @@ $('imp').onchange=async e=>{if(busy)return;try{
   if(/\.zip$/i.test(f.name))src.push(...await unzip(f));else src.push([f.name,async()=>new Uint8Array(await f.arrayBuffer())])}
  const got=[];for(const [p,read] of src){const file=p.split('/').pop(),m=file.match(/([A-G]#?)(-?\d)_v(\d+)/);
   if(!m){log('Přeskočeno (neznámý název): '+file);continue}
-  got.push({...readWav(await read()),n:(+m[2]+ +$('oct').value)*12+NN.indexOf(m[1]),v:+m[3]})}
+  got.push({...readWav(await read()),rel:/_rel\.wav$/i.test(p),n:(+m[2]+ +$('oct').value)*12+NN.indexOf(m[1]),v:+m[3]})}
  if(!got.length)throw Error('nenašel jsem žádné samply');
- const l=[...new Set(got.map(f=>f.v))].sort((a,b)=>a-b);got.forEach(f=>f.li=l.indexOf(f.v));files=got;
- $('name').value=src[0][0].split('/').pop().replace(/(^\d{3}_[A-G]#?-?\d_v\d+_)|(_[A-G]#?-?\d_v\d+)|\.wav$/gi,'')||$('name').value;
+ const l=[...new Set(got.filter(f=>!f.rel).map(f=>f.v))].sort((a,b)=>a-b);got.forEach(f=>f.li=f.rel?0:l.indexOf(f.v));files=got;$('dlr').disabled=!got.some(f=>f.rel);
+ $('name').value=src[0][0].split('/').pop().replace(/_rel(?=\.wav$)/i,'').replace(/(^\d{3}_[A-G]#?-?\d_v\d+_)|(_[A-G]#?-?\d_v\d+)|\.wav$/gi,'')||$('name').value;
  $('dl').disabled=$('dls').disabled=false;log(`Načteno ${got.length} samplů, ${l.length} velocity vrstev (${l.join(', ')}).`);
 }catch(x){log('Načtení selhalo: '+x.message)}e.target.value=''};
 const out=()=>{const c=$('exch').value;return files.map(f=>{const data=c!==''&&f.data.length>1?[f.data[+c]]:f.data;return {...f,data,peak:data.reduce((m,d)=>d.reduce((q,x)=>Math.max(q,Math.abs(x)),m),1e-6)}})};
 $('dls').onclick=()=>{
  const list=out();
  const name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj',gain=$('norm').value==='1'?0.891/Math.max(...list.map(f=>f.peak)):1;
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(sf2(list,gain,name.slice(0,19))));a.download=name+'.sf2';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(sf2(list.filter(f=>!f.rel),gain,name.slice(0,19))));a.download=name+'.sf2';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 };
-$('dl').onclick=()=>{
- const list=out();
- const bits=+$('bits').value,gain=$('norm').value==='1'?0.891/Math.max(...list.map(f=>f.peak)):1;
+function saveZip(list,gain,fileName){
+ const bits=+$('bits').value;
  const parts=[],dir=[];let off=0,dsize=0;
- const lay=[...new Map(files.map(f=>[f.li,f.v])).entries()],ks=[...new Set(files.map(f=>f.n))].sort((a,b)=>a-b);
+ const lay=[...new Map(files.filter(f=>!f.rel).map(f=>[f.li,f.v])).entries()],ks=[...new Set(files.map(f=>f.n))].sort((a,b)=>a-b);
  const info='VELOCITY ZONY\n'+lay.map(([li,v],i)=>`vel${li+1}: ${i?Math.floor((lay[i-1][1]+v)/2)+1:1}-${i===lay.length-1?127:Math.floor((v+lay[i+1][1])/2)}`).join('\n')+'\n\nROZSAHY KLAVES (sample: od-do, MIDI cisla)\n'+ks.map((k,i)=>`${noteName(k)} (${k}): ${i?Math.floor((ks[i-1]+k)/2)+1:k}-${i<ks.length-1?Math.floor((k+ks[i+1])/2):k}`).join('\n');
- const items=list.map(f=>[path(f.n,f.v,f.li),()=>wav(f,gain,bits)]);items.push(['mapovani.txt',()=>new TextEncoder().encode(info)]);
+ const items=list.map(f=>[f.rel?path(f.n,f.v,0).replace(/^([^/]+)\/.*\//,'$1/release/').replace(/^([^/]+)\/([^/]+)$/,(m,a,b)=>b.startsWith('release')?m:a+'/release/'+b).replace('.wav','_rel.wav'):path(f.n,f.v,f.li),()=>wav(f,gain,bits)]);items.push(['mapovani.txt',()=>new TextEncoder().encode(info)]);
  for(const [pth,get] of items){const nm=new TextEncoder().encode(pth),b=get(),c=crc(b);
   const common=[[20,2],[0x800,2],[0,2],[0,2],[33,2],[c,4],[b.length,4],[b.length,4],[nm.length,2],[0,2]];
   const h=le([0x04034b50,4],...common);parts.push(h,nm,b);
@@ -270,6 +273,46 @@ $('dl').onclick=()=>{
   off+=h.length+nm.length+b.length;dsize+=e.length+nm.length}
  const end=le([0x06054b50,4],[0,4],[items.length,2],[items.length,2],[dsize,4],[off,4],[0,2]);
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([...parts,...dir,end],{type:'application/zip'}));
- a.download=($('name').value||'samply')+'.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+ a.download=fileName+'.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+$('dl').onclick=()=>{const list=out();saveZip(list,$('norm').value==='1'?0.891/Math.max(...list.map(f=>f.peak)):1,$('name').value||'samply')};
+const controls=on=>['go','chk','relb','test','in','sr','imp'].forEach(i=>$(i).disabled=!on);
+async function take(n,v,hold,tail){
+ rec=[];await sleep(.3);send(0x90,n,v);await sleep(hold);send(0x80,n,0);await sleep(tail+.2);
+ const c=rec;rec=null;return c;
+}
+const peakOf=d=>d.reduce((m,x)=>Math.max(m,Math.abs(x)),1e-6),dB=x=>(20*Math.log10(x)).toFixed(0)+' dB';
+$('chk').onclick=async()=>{if(busy||!port())return;busy=true;controls(false);$('rep').innerHTML='';
+ const say=(t,el)=>{const p=document.createElement('p');p.textContent=t;if(el)p.append(el);$('rep').append(p)};
+ try{await ctx.resume();say('Ticho, na nic nesahej…');await sleep(1);rec=[];await sleep(2.5);const q=rec;rec=null;
+  if(!q.length)throw Error('nepřichází žádný zvuk ze vstupu');
+  const noise=Math.max(...q.map(c=>Math.max(...c.map(peakOf))));
+  say(`${noise>10**(-65/20)?'⚠ RUCH na vstupu':'✓ Ticho'}: ${dB(noise)}`);
+  const vs=[...vels].sort((a,b)=>a-b),top=vs.at(-1);
+  for(const [n,v] of [[21,top],[60,top],[96,top],[60,vs[0]]]){
+   const s=process(await take(n,v,3,1)),label=`${noteName(n)} v${v}`;
+   if(!s){say('⚠ '+label+': žádný signál');continue}
+   const p=s.data.map(peakOf),max=Math.max(...p);let msg=`${label}: špička ${p.map(dB).join(' / ')}`;
+   if(max>.98)msg='⚠ PŘEBUZENO '+msg;else if(v===top&&max<.1)msg='⚠ slabá úroveň '+msg;
+   if(s.data.length===2){const [L,R]=s.data;if(Math.min(...p)<max*.01)msg='⚠ chybí jeden kanál '+msg;else if(L.every((x,i)=>Math.abs(x-R[i])<max*.01))msg='⚠ oba kanály jsou stejné (mono) '+msg}
+   const a=document.createElement('audio');a.controls=true;a.src=URL.createObjectURL(new Blob([wav(s,1,16)],{type:'audio/wav'}));say(msg,a)}
+  say('Poslechni si ukázky nahlas ve sluchátkách. Spusť samplování, až budou bez ⚠ a bez ruchů.');
+ }catch(e){say('Chyba: '+e.message)}
+ rec=null;busy=false;controls(true);
 };
+$('relb').onclick=async()=>{if(busy||!port())return;const list=notes(),hold=1,v=75;busy=true;stopFlag=false;controls(false);$('stop').disabled=false;
+ files=files.filter(f=>!f.rel);$('pr').max=list.length;let k=0;
+ try{await ctx.resume();for(const n of list){
+  $('note').textContent=noteName(n);$('info').textContent=`dozvuk ${k+1} z ${list.length}`;$('left').textContent=Math.ceil((list.length-k)*(1.8+ +$('rel').value)/60)+' min';mark(n);
+  const s=process(await take(n,v,hold,Math.max(1,+$('rel').value)));if(stopFlag)break;
+  if(s){const cut=Math.floor(s.sr*(hold-.005)),fi=Math.floor(s.sr*.005);
+   const data=s.data.map(d=>{const o=d.slice(cut);for(let i=0;i<Math.min(fi,o.length);i++)o[i]*=i/fi;return o});
+   if(data[0].length>s.sr*.03)files.push({data,sr:s.sr,peak:Math.max(...data.map(peakOf)),n,v,li:0,rel:true});else log(noteName(n)+': žádný dozvuk')}
+  $('pr').value=++k;await sleep(.1)}}catch(e){log('Chyba: '+e.message)}
+ rec=null;busy=false;controls(true);mark(null);$('stop').disabled=true;$('info').textContent='Dozvuky hotové';$('left').textContent='0:00';
+ $('dl').disabled=!files.length;$('dls').disabled=!files.some(f=>!f.rel);$('dlr').disabled=!files.some(f=>f.rel);
+};
+const save=(blob,fn)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fn;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)};
+$('dlr').onclick=()=>{const all=out(),name=$('name').value.replace(/[^\w\- ]/g,'_')||'Nastroj',gain=$('norm').value==='1'?0.891/Math.max(...all.map(f=>f.peak)):1;
+ save(new Blob(sf2(all.filter(f=>f.rel),gain,(name.slice(0,15)+'_rel'))),name+'_dozvuky.sf2')};
 </script></body></html>
